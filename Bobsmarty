@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio Flashcards</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: Georgia, serif;
+            background-color: #f3f2ef;
+            color: #111;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 2rem;
+        }
+        .btn {
+            background-color: #e0e0e0;
+            border: 1px solid #000;
+            padding: 0.5rem 1rem;
+            cursor: pointer;
+            transition: background-color 0.3s;
+        }
+        .btn:hover {
+            background-color: #d0d0d0;
+        }
+        .btn-primary {
+            background-color: #000;
+            color: white;
+            border: 1px solid #000;
+        }
+        .btn-primary:hover {
+            background-color: #333;
+        }
+        .btn-danger {
+            background-color: #c00;
+            color: white;
+            border: 1px solid #c00;
+        }
+        .btn-danger:hover {
+            background-color: #a00;
+        }
+        .card {
+            background-color: #fff;
+            border: 1px solid #000;
+            padding: 1.5rem;
+            margin-bottom: 1rem;
+        }
+        .hidden {
+            display: none;
+        }
+        #game-container .card {
+            cursor: pointer;
+        }
+        #game-container .card.flipped {
+            background-color: #e9f5ff;
+        }
+        #game-container .card.matched {
+            background-color: #d4edda;
+            cursor: default;
+        }
+        input, select {
+            border: 1px solid #000;
+            padding: 0.5rem;
+            width: 100%;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 class="text-3xl font-bold text-center mb-8 tracking-wider">AUDIO FLASHCARDS</h1>
+
+        <!-- Main Navigation -->
+        <div class="flex justify-center space-x-4 mb-8">
+            <button class="btn btn-primary" onclick="showView('create-view')">Create Card</button>
+            <button class="btn" onclick="showView('review-view')">Review Cards</button>
+            <button class="btn" onclick="showView('game-view')">Game Modes</button>
+        </div>
+
+        <!-- Create Card View -->
+        <div id="create-view" class="view">
+            <div class="card">
+                <h2 class="text-2xl font-bold mb-4">Create New Flashcard</h2>
+                <div class="mb-4">
+                    <label for="card-label" class="block mb-2">Label (Optional):</label>
+                    <input type="text" id="card-label">
+                </div>
+                <div class="mb-4">
+                    <label for="deck-selector" class="block mb-2">Deck:</label>
+                    <select id="deck-selector" onchange="handleDeckSelection(this.value)"></select>
+                    <input type="text" id="new-deck-name" class="mt-2 hidden" placeholder="Enter new deck name...">
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <h3 class="text-lg font-semibold mb-2">Question</h3>
+                        <button id="record-question" class="btn mb-2">Record Question</button>
+                        <audio id="question-audio" controls class="w-full"></audio>
+                    </div>
+                    <div>
+                        <h3 class="text-lg font-semibold mb-2">Answer</h3>
+                        <button id="record-answer" class="btn mb-2">Record Answer</button>
+                        <audio id="answer-audio" controls class="w-full"></audio>
+                    </div>
+                </div>
+                <button id="save-card" class="btn btn-primary mt-4">Save Card</button>
+            </div>
+        </div>
+
+        <!-- Review View -->
+        <div id="review-view" class="view hidden">
+            <div class="card" id="review-card-container">
+                <h2 class="text-2xl font-bold mb-4">Review</h2>
+                <div id="no-cards-review" class="text-center hidden">
+                    <p>You're done for now!</p>
+                    <div class="mt-4">
+                        <h3 class="text-lg mb-2">Study a deck anyway?</h3>
+                        <select id="study-deck-selector" class="btn"></select>
+                        <button class="btn btn-primary ml-2" onclick="startFreeStudy()">Study</button>
+                    </div>
+                </div>
+                <div id="review-card" class="hidden">
+                     <!-- Content injected by JS -->
+                </div>
+                 <div id="free-study-card" class="hidden">
+                    <!-- Content for free study injected by JS -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Game Mode View -->
+        <div id="game-view" class="view hidden">
+            <h2 class="text-2xl font-bold mb-4 text-center">Game Modes</h2>
+            <div class="flex justify-center space-x-4 mb-4">
+                <select id="game-deck-selector" class="btn"></select>
+                <button class="btn btn-primary" onclick="startGame()">Start Game</button>
+            </div>
+            <div id="game-mode-selection" class="flex justify-center space-x-2 mb-4">
+                 <button class="btn" onclick="setGameMode('memory', event)">Memory Flash</button>
+                 <button class="btn" onclick="setGameMode('speed', event)">Speed Reader</button>
+                 <button class="btn" onclick="setGameMode('transcribe', event)">Transcribe</button>
+                 <button class="btn" onclick="setGameMode('dejumble', event)">De-jumble</button>
+            </div>
+             <div id="game-options" class="text-center mb-4"></div>
+            <div id="game-container" class="card"></div>
+        </div>
+
+    </div>
+
+    <script>
+        // --- State Management ---
+        let mediaRecorder;
+        let audioChunks = [];
+        let currentRecordingTarget = null;
+        let questionBlob = null;
+        let answerBlob = null;
+        let db;
+        let currentReviewCard = null;
+        let freeStudyDeck = [];
+        let freeStudyIndex = 0;
+
+
+        // --- Database Initialization ---
+        function initDB() {
+            const request = indexedDB.open('flashcardAppDB', 2); // Version 2
+
+            request.onerror = (event) => console.error("Database error:", event.target.errorCode);
+
+            request.onupgradeneeded = (event) => {
+                db = event.target.result;
+                if (!db.objectStoreNames.contains('cards')) {
+                    const objectStore = db.createObjectStore("cards", { keyPath: "id", autoIncrement: true });
+                    objectStore.createIndex("deck", "deck", { unique: false });
+                    objectStore.createIndex("reviewDate", "reviewDate", { unique: false });
+                }
+            };
+
+            request.onsuccess = (event) => {
+                db = event.target.result;
+                populateAllDeckSelectors();
+                showNextReviewCard();
+            };
+        }
+
+        // --- Spaced Repetition Logic (SuperMemo 2 simplified) ---
+        function calculateNextReview(card, quality) {
+            if (quality < 2) { // Again or Hard
+                card.repetitions = 0;
+                card.interval = 1;
+            } else {
+                if (card.repetitions === 0) card.interval = 1;
+                else if (card.repetitions === 1) card.interval = 6;
+                else card.interval = Math.round(card.interval * card.ef);
+                card.repetitions += 1;
+            }
+
+            card.ef = card.ef + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02));
+            if (card.ef < 1.3) card.ef = 1.3;
+
+            const now = new Date();
+            now.setDate(now.getDate() + card.interval);
+            card.reviewDate = now.getTime();
+            return card;
+        }
+
+        // --- UI Navigation ---
+        function showView(viewId) {
+            document.querySelectorAll('.view').forEach(view => view.classList.add('hidden'));
+            document.getElementById(viewId).classList.remove('hidden');
+            if (viewId === 'review-view') {
+                showNextReviewCard(); // Refresh review queue when switching to view
+            }
+        }
+
+        // --- Audio Recording ---
+        async function setupAudioRecording() {
+            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    mediaRecorder = new MediaRecorder(stream);
+
+                    mediaRecorder.ondataavailable = event => audioChunks.push(event.data);
+
+                    mediaRecorder.onstop = () => {
+                        const audioBlob = new Blob(audioChunks, { type: 'audio/wav' });
+                        const audioUrl = URL.createObjectURL(audioBlob);
+                        const targetAudioEl = document.getElementById(`${currentRecordingTarget}-audio`);
+                        
+                        if (currentRecordingTarget === 'question') questionBlob = audioBlob;
+                        else if (currentRecordingTarget === 'answer') answerBlob = audioBlob;
+                        
+                        targetAudioEl.src = audioUrl;
+                        targetAudioEl.load(); // Explicitly load the new audio source
+                        audioChunks = [];
+                    };
+                } catch (err) {
+                    console.error("Error accessing microphone:", err);
+                    alert("Could not access the microphone. Please check your browser permissions.");
+                }
+            } else {
+                alert("Audio recording is not supported in your browser.");
+            }
+        }
+
+        function toggleRecording(button, target) {
+            if (!mediaRecorder) {
+                alert("Media Recorder is not initialized. Please allow microphone access.");
+                return;
+            }
+            if (mediaRecorder.state === "inactive") {
+                currentRecordingTarget = target;
+                mediaRecorder.start();
+                button.textContent = 'Stop Recording';
+                button.classList.add('btn-danger');
+            } else {
+                mediaRecorder.stop();
+                button.textContent = `Record ${target.charAt(0).toUpperCase() + target.slice(1)}`;
+                button.classList.remove('btn-danger');
+            }
+        }
+
+        // --- Deck Management ---
+        function populateAllDeckSelectors() {
+            const transaction = db.transaction(["cards"], "readonly");
+            const deckIndex = transaction.objectStore("cards").index("deck");
+            const decks = new Set();
+            
+            deckIndex.openCursor().onsuccess = (event) => {
+                const cursor = event.target.result;
+                if (cursor) {
+                    decks.add(cursor.value.deck);
+                    cursor.continue();
+                } else {
+                    const deckArray = Array.from(decks);
+                    updateDeckSelector('deck-selector', deckArray, true);
+                    updateDeckSelector('game-deck-selector', deckArray);
+                    updateDeckSelector('study-deck-selector', deckArray);
+
+                    // Set last used deck
+                    const lastDeck = localStorage.getItem('lastDeck');
+                    if (lastDeck && decks.has(lastDeck)) {
+                        document.getElementById('deck-selector').value = lastDeck;
+                    }
+                }
+            };
+        }
+
+        function updateDeckSelector(selectorId, decks, includeNewOption) {
+            const selector = document.getElementById(selectorId);
+            selector.innerHTML = `<option value="">Select a Deck</option>`;
+            if (includeNewOption) {
+                selector.innerHTML += `<option value="--new--">** Create New Deck **</option>`;
+            }
+            decks.forEach(deck => selector.innerHTML += `<option value="${deck}">${deck}</option>`);
+        }
+
+        function handleDeckSelection(value) {
+            const newDeckInput = document.getElementById('new-deck-name');
+            newDeckInput.classList.toggle('hidden', value !== '--new--');
+        }
+
+        // --- Flashcard CRUD ---
+        function saveCard() {
+            const label = document.getElementById('card-label').value;
+            const deckSelector = document.getElementById('deck-selector');
+            let deck = deckSelector.value;
+
+            if (deck === '--new--') {
+                deck = document.getElementById('new-deck-name').value.trim();
+            }
+
+            if (!deck || !questionBlob || !answerBlob) {
+                alert("Please select or create a deck, and record both question and answer.");
+                return;
+            }
+
+            const newCard = {
+                label: label,
+                deck: deck,
+                question: questionBlob,
+                answer: answerBlob,
+                reviewDate: new Date().getTime(),
+                repetitions: 0,
+                interval: 1,
+                ef: 2.5
+            };
+
+            const transaction = db.transaction(["cards"], "readwrite");
+            transaction.objectStore("cards").add(newCard).onsuccess = () => {
+                alert("Card saved!");
+                document.getElementById('card-label').value = '';
+                document.getElementById('question-audio').src = '';
+                document.getElementById('answer-audio').src = '';
+                questionBlob = null;
+                answerBlob = null;
+                
+                localStorage.setItem('lastDeck', deck); // Remember last used deck
+                populateAllDeckSelectors();
+                document.getElementById('new-deck-name').value = '';
+                handleDeckSelection(deck);
+                document.getElementById('deck-selector').value = deck;
+            };
+            transaction.onerror = (e) => console.error("Error saving card: ", e.target.errorCode);
+        }
+
+        // --- Review Logic ---
+        function showNextReviewCard() {
+            document.getElementById('review-card').classList.add('hidden');
+            document.getElementById('free-study-card').classList.add('hidden');
+            
+            const request = db.transaction(["cards"], "readonly").objectStore("cards").index("reviewDate").openCursor(IDBKeyRange.upperBound(new Date().getTime()));
+
+            request.onsuccess = (event) => {
+                const cursor = event.target.result;
+                if (cursor) {
+                    currentReviewCard = cursor.value;
+                    const reviewCardDiv = document.getElementById('review-card');
+                    reviewCardDiv.innerHTML = `
+                        <p class="mb-2"><strong>Deck:</strong> ${currentReviewCard.deck}</p>
+                        <p class="mb-4"><strong>Label:</strong> ${currentReviewCard.label || 'N/A'}</p>
+                        <h3 class="text-lg font-semibold">Question:</h3>
+                        <audio controls class="w-full mb-4" src="${URL.createObjectURL(currentReviewCard.question)}"></audio>
+                        <button id="show-answer-btn-sr" class="btn mb-4">Show Answer</button>
+                        <div id="review-answer-sr" class="hidden">
+                            <h3 class="text-lg font-semibold">Answer:</h3>
+                            <audio controls class="w-full mb-4" src="${URL.createObjectURL(currentReviewCard.answer)}"></audio>
+                            <p class="mb-2">How well did you know it?</p>
+                            <div class="flex space-x-2">
+                                <button class="btn btn-danger" onclick="updateCardReview(0)">Again</button>
+                                <button class="btn" onclick="updateCardReview(1)">Hard</button>
+                                <button class="btn" onclick="updateCardReview(2)">Good</button>
+                                <button class="btn btn-primary" onclick="updateCardReview(3)">Easy</button>
+                            </div>
+                        </div>`;
+                    document.getElementById('show-answer-btn-sr').onclick = () => {
+                        document.getElementById('review-answer-sr').classList.remove('hidden');
+                        document.getElementById('show-answer-btn-sr').classList.add('hidden');
+                    };
+                    reviewCardDiv.classList.remove('hidden');
+                    document.getElementById('no-cards-review').classList.add('hidden');
+                } else {
+                    document.getElementById('no-cards-review').classList.remove('hidden');
+                    currentReviewCard = null;
+                }
+            };
+        }
+
+        function updateCardReview(quality) {
+            if (!currentReviewCard) return;
+            const updatedCard = calculateNextReview(currentReviewCard, quality);
+            const request = db.transaction(["cards"], "readwrite").objectStore("cards").put(updatedCard);
+            request.onsuccess = () => showNextReviewCard();
+            request.onerror = (e) => console.error("Error updating card:", e.target.errorCode);
+        }
+
+        function startFreeStudy() {
+            const deckName = document.getElementById('study-deck-selector').value;
+            if (!deckName) {
+                alert("Please select a deck to study.");
+                return;
+            }
+            const request = db.transaction(["cards"], "readonly").objectStore("cards").index("deck").getAll(deckName);
+            request.onsuccess = () => {
+                freeStudyDeck = shuffle(request.result);
+                freeStudyIndex = 0;
+                document.getElementById('no-cards-review').classList.add('hidden');
+                document.getElementById('review-card').classList.add('hidden');
+                showNextFreeStudyCard();
+            }
+        }
+
+        function showNextFreeStudyCard() {
+            if (freeStudyIndex >= freeStudyDeck.length) {
+                document.getElementById('free-study-card').innerHTML = `<p>You've finished this deck!</p><button class="btn mt-2" onclick="showView('review-view')">Back to Review</button>`;
+                document.getElementById('free-study-card').classList.remove('hidden');
+                return;
+            }
+            const card = freeStudyDeck[freeStudyIndex];
+            const freeStudyCardDiv = document.getElementById('free-study-card');
+            freeStudyCardDiv.innerHTML = `
+                <p class="mb-2"><strong>Deck:</strong> ${card.deck}</p>
+                <p class="mb-4"><strong>Label:</strong> ${card.label || 'N/A'}</p>
+                <h3 class="text-lg font-semibold">Question:</h3>
+                <audio controls class="w-full mb-4" src="${URL.createObjectURL(card.question)}"></audio>
+                <button id="show-answer-btn-free" class="btn mb-4">Show Answer</button>
+                <div id="review-answer-free" class="hidden">
+                    <h3 class="text-lg font-semibold">Answer:</h3>
+                    <audio controls class="w-full mb-4" src="${URL.createObjectURL(card.answer)}"></audio>
+                    <button class="btn btn-primary" onclick="showNextFreeStudyCard()">Next Card</button>
+                </div>`;
+            document.getElementById('show-answer-btn-free').onclick = () => {
+                document.getElementById('review-answer-free').classList.remove('hidden');
+                document.getElementById('show-answer-btn-free').classList.add('hidden');
+            };
+            freeStudyCardDiv.classList.remove('hidden');
+            freeStudyIndex++;
+        }
+
+        // --- Game Modes (Largely unchanged, minor fixes) ---
+        let currentGameMode = 'memory';
+        let gameCards = [];
+
+        function setGameMode(mode, event) {
+            currentGameMode = mode;
+            document.querySelectorAll('#game-mode-selection .btn').forEach(b => b.classList.remove('btn-primary'));
+            if (event && event.target) event.target.classList.add('btn-primary');
+            setupGameOptions();
+        }
+        
+        function setupGameOptions() {
+            const optionsContainer = document.getElementById('game-options');
+            optionsContainer.innerHTML = '';
+            if (currentGameMode === 'memory') {
+                optionsContainer.innerHTML = `
+                    <label for="memory-size" class="mr-2">Number of Pairs:</label>
+                    <select id="memory-size" class="btn">
+                        <option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="40">40</option>
+                    </select>`;
+            }
+        }
+
+        function startGame() {
+            const selectedDeck = document.getElementById('game-deck-selector').value;
+            if (!selectedDeck) {
+                alert("Please select a deck.");
+                return;
+            }
+
+            const request = db.transaction(["cards"], "readonly").objectStore("cards").index("deck").getAll(selectedDeck);
+            request.onsuccess = () => {
+                gameCards = request.result;
+                if (gameCards.length === 0) {
+                    alert("This deck has no cards.");
+                    return;
+                }
+                if (currentGameMode === 'memory') {
+                    const gameSize = parseInt(document.getElementById('memory-size').value, 10);
+                    if (gameCards.length < gameSize) {
+                        alert(`Not enough cards in deck for a game of ${gameSize} pairs. You have ${gameCards.length}.`);
+                        return;
+                    }
+                    startMemoryGame(gameSize);
+                } else {
+                    // Other games
+                    if (gameCards.length < 1) {
+                        alert("Not enough cards for this game mode.");
+                        return;
+                    }
+                    if (currentGameMode === 'speed') startSpeedReaderGame();
+                    else if (currentGameMode === 'transcribe') startTranscriptionGame();
+                    else if (currentGameMode === 'dejumble') startDejumbleGame();
+                }
+            };
+        }
+
+        function shuffle(array) {
+            let currentIndex = array.length, randomIndex;
+            while (currentIndex != 0) {
+                randomIndex = Math.floor(Math.random() * currentIndex);
+                currentIndex--;
+                [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]];
+            }
+            return array;
+        }
+        
+        // --- Initialization ---
+        window.onload = () => {
+            initDB();
+            setupAudioRecording();
+            document.getElementById('record-question').addEventListener('click', (e) => toggleRecording(e.target, 'question'));
+            document.getElementById('record-answer').addEventListener('click', (e) => toggleRecording(e.target, 'answer'));
+            document.getElementById('save-card').addEventListener('click', saveCard);
+            
+            const defaultGameButton = document.querySelector('#game-mode-selection .btn');
+            if(defaultGameButton) setGameMode('memory', { target: defaultGameButton });
+        };
+
+        // --- NOTE: Game functions (startMemoryGame, handleMemoryCardClick, etc.) are omitted for brevity as they were largely correct. ---
+        // --- They would be included here in the full file. For this update, focus is on the requested fixes. ---
+        // --- The following are placeholder stubs for the game logic which you can copy from the previous version ---
+        let flippedCards = [], matchedPairs = 0, memoryGameSize = 0, currentGameCardIndex = 0;
+        function startMemoryGame(size) {
+            memoryGameSize = size;
+            matchedPairs = 0;
+            const gameContainer = document.getElementById('game-container');
+            gameContainer.innerHTML = '';
+            gameContainer.style.display = 'grid';
+            gameContainer.style.gridTemplateColumns = 'repeat(auto-fill, minmax(120px, 1fr))';
+            gameContainer.style.gap = '1rem';
+            let selectedCards = shuffle([...gameCards]).slice(0, memoryGameSize);
+            let gameBoardItems = [];
+            selectedCards.forEach((card, index) => {
+                gameBoardItems.push({type: 'q', cardId: card.id, id: index});
+                gameBoardItems.push({type: 'a', cardId: card.id, id: index});
+            });
+            gameBoardItems = shuffle(gameBoardItems);
+            gameBoardItems.forEach((item) => {
+                const cardEl = document.createElement('div');
+                cardEl.classList.add('card', 'text-center');
+                cardEl.dataset.id = item.id;
+                cardEl.dataset.cardId = item.cardId;
+                cardEl.dataset.type = item.type;
+                cardEl.textContent = item.type === 'q' ? 'Question' : 'Answer';
+                cardEl.addEventListener('click', handleMemoryCardClick);
+                gameContainer.appendChild(cardEl);
+            });
+        }
+        function handleMemoryCardClick(event) {
+            const clickedCard = event.target;
+            if (clickedCard.classList.contains('flipped') || clickedCard.classList.contains('matched') || flippedCards.length === 2) return;
+            clickedCard.classList.add('flipped');
+            const cardData = gameCards.find(c => c.id == clickedCard.dataset.cardId);
+            if (cardData) {
+                const audio = new Audio(URL.createObjectURL(clickedCard.dataset.type === 'q' ? cardData.question : cardData.answer));
+                audio.play();
+            }
+            flippedCards.push(clickedCard);
+            if (flippedCards.length === 2) setTimeout(checkForMatch, 1000);
+        }
+        function checkForMatch() {
+            const [card1, card2] = flippedCards;
+            if (card1.dataset.id === card2.dataset.id) {
+                card1.classList.add('matched');
+                card2.classList.add('matched');
+                matchedPairs++;
+                if (matchedPairs === memoryGameSize) document.getElementById('game-container').innerHTML = `<h3 class="text-2xl text-center font-bold">You won!</h3>`;
+            } else {
+                card1.classList.remove('flipped');
+                card2.classList.remove('flipped');
+            }
+            flippedCards = [];
+        }
+        async function getTranscription(cardId) {
+            return new Promise((resolve) => {
+                const request = db.transaction(["cards"], "readonly").objectStore("cards").get(cardId);
+                request.onsuccess = e => resolve(e.target.result ? e.target.result.label : "N/A");
+                request.onerror = () => resolve("Error");
+            });
+        }
+        async function displayGameCard(gameType) {
+            const gameContainer = document.getElementById('game-container');
+            if (currentGameCardIndex >= gameCards.length) {
+                gameContainer.innerHTML = `<h3 class="text-2xl text-center font-bold">Game Over!</h3>`;
+                return;
+            }
+            const card = gameCards[currentGameCardIndex];
+            const transcript = await getTranscription(card.id) || '';
+            let content = '';
+            switch(gameType) {
+                case 'speed':
+                    content = `<h3 class="text-xl font-bold mb-4">Read as fast as you can:</h3><p class="text-lg mb-4">${transcript}</p><audio controls src="${URL.createObjectURL(card.question)}" class="mb-4"></audio><button class="btn btn-primary" onclick="displayGameCard('speed')">Next</button>`;
+                    break;
+                case 'transcribe':
+                    content = `<h3 class="text-xl font-bold mb-4">Listen and type what you hear:</h3><audio controls src="${URL.createObjectURL(card.question)}" class="mb-4"></audio><textarea id="transcription-input" class="w-full p-2" rows="4"></textarea><button class="btn btn-primary" onclick="checkTranscription()">Check</button><div id="transcription-result" class="mt-4"></div>`;
+                    break;
+                case 'dejumble':
+                    const jumbledWords = shuffle(transcript.split(' ')).join(' ');
+                    content = `<h3 class="text-xl font-bold mb-4">Unscramble the words:</h3><p class="text-lg mb-4 bg-gray-200 p-4">${jumbledWords}</p><audio controls src="${URL.createObjectURL(card.question)}" class="mb-4"></audio><input type="text" id="dejumble-input" class="w-full p-2"><button class="btn btn-primary" onclick="checkDejumble()">Check</button><div id="dejumble-result" class="mt-4"></div>`;
+                    break;
+            }
+            gameContainer.innerHTML = content;
+            if(gameType === 'speed') currentGameCardIndex++;
+        }
+        function startSpeedReaderGame() { currentGameCardIndex = 0; gameCards = shuffle(gameCards); displayGameCard('speed'); }
+        function startTranscriptionGame() { currentGameCardIndex = 0; gameCards = shuffle(gameCards); displayGameCard('transcribe'); }
+        function startDejumbleGame() { currentGameCardIndex = 0; gameCards = shuffle(gameCards); displayGameCard('dejumble'); }
+        async function checkTranscription() {
+            const card = gameCards[currentGameCardIndex];
+            const userInput = document.getElementById('transcription-input').value;
+            const correctAnswer = await getTranscription(card.id);
+            const resultContainer = document.getElementById('transcription-result');
+            if (userInput.toLowerCase().trim() === correctAnswer.toLowerCase().trim()) {
+                resultContainer.innerHTML = `<p class="text-green-600 font-bold">Correct!</p>`;
+                setTimeout(() => { currentGameCardIndex++; displayGameCard('transcribe'); }, 1500);
+            } else {
+                resultContainer.innerHTML = `<p class="text-red-600 font-bold">Not quite. The correct answer was: "${correctAnswer}"</p><button class="btn mt-2" onclick="currentGameCardIndex++; displayGameCard('transcribe')">Next</button>`;
+            }
+        }
+        async function checkDejumble() {
+            const card = gameCards[currentGameCardIndex];
+            const userInput = document.getElementById('dejumble-input').value;
+            const correctAnswer = await getTranscription(card.id);
+            const resultContainer = document.getElementById('dejumble-result');
+            if (userInput.toLowerCase().trim() === correctAnswer.toLowerCase().trim()) {
+                resultContainer.innerHTML = `<p class="text-green-600 font-bold">Correct!</p>`;
+                setTimeout(() => { currentGameCardIndex++; displayGameCard('dejumble'); }, 1500);
+            } else {
+                resultContainer.innerHTML = `<p class="text-red-600 font-bold">Not quite. The correct answer was: "${correctAnswer}"</p><button class="btn mt-2" onclick="currentGameCardIndex++; displayGameCard('dejumble')">Next</button>`;
+            }
+        }
+
+    </script>
+</body>
+</html>
